@@ -1,0 +1,4 @@
+Pillow
+ImageHash
+google-generativeai
+python-dotenv
