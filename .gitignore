@@ -1,6 +1,5 @@
 # Ignore the .env file containing secret API keys
 .env
-.gitignore
 
 # Ignore Python cache files
 __pycache__/
