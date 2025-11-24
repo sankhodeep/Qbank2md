@@ -33,9 +33,10 @@ class Worker(QObject):
     """
     Worker thread for processing modules and generating markdown.
     """
-    def __init__(self, repo_path, module_numbers):
+    def __init__(self, repo_path, output_path, module_numbers):
         super().__init__()
         self.repo_path = repo_path
+        self.output_path = output_path
         self.module_numbers = module_numbers
         self.signals = WorkerSignals()
         self.is_running = True
@@ -187,17 +188,14 @@ class Worker(QObject):
             # --- Save Markdown ---
             module_number = os.path.basename(module_path).split('_')[-1]
             output_filename = f"output_{module_number}.md"
-            # Save in the repo path or current dir? Usually in the repo path alongside output_X folders or inside them?
-            # The original script saved it in the current working directory.
-            # I'll save it in the current directory (where the script runs) as per original behavior,
-            # unless instructed otherwise. The user didn't specify output location, just "output_1.. output module".
+            full_output_path = os.path.join(self.output_path, output_filename)
 
             try:
-                with open(output_filename, 'w', encoding='utf-8') as f:
+                with open(full_output_path, 'w', encoding='utf-8') as f:
                     f.write("\n\n---\n\n".join(module_markdown_content))
-                self.log(f"Successfully created markdown file: {output_filename}")
+                self.log(f"Successfully created markdown file: {full_output_path}")
             except IOError as e:
-                self.log(f"Error: Could not write markdown file {output_filename}. Error: {e}")
+                self.log(f"Error: Could not write markdown file {full_output_path}. Error: {e}")
 
         except (json.JSONDecodeError, IOError) as e:
             self.log(f"Error: Could not read or parse {questions_file}. Skipping. Error: {e}")

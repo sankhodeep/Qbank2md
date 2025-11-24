@@ -5,7 +5,8 @@ import threading
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QTextEdit, QPushButton, QLabel, QFileDialog, QMessageBox,
-    QLineEdit, QDialog, QDialogButtonBox, QComboBox, QFormLayout
+    QLineEdit, QDialog, QDialogButtonBox, QComboBox, QFormLayout,
+    QInputDialog
 )
 from PySide6.QtCore import Qt, QTimer
 from worker import Worker
@@ -47,8 +48,9 @@ class MainWindow(QMainWindow):
         self.setGeometry(100, 100, 700, 700)
 
         # Config Data
-        self.config_file = "config.json"
-        self.config_data = self.load_config()
+        self.config_file = "configs.json"
+        self.configs = {}
+        self.load_all_configs()
 
         # Central Widget
         central_widget = QWidget()
@@ -59,7 +61,6 @@ class MainWindow(QMainWindow):
         repo_layout = QHBoxLayout()
         repo_layout.addWidget(QLabel("Repo/Source Folder:"))
         self.repo_path_edit = QLineEdit()
-        self.repo_path_edit.setText(self.config_data.get("repo_path", ""))
         self.repo_path_edit.setPlaceholderText("e.g. C:\\marrow")
         self.repo_path_edit.textChanged.connect(self.scan_repo_for_modules)
         repo_layout.addWidget(self.repo_path_edit)
@@ -83,20 +84,45 @@ class MainWindow(QMainWindow):
         mod_select_layout.addWidget(self.module_input_edit)
         main_layout.addLayout(mod_select_layout)
 
+        # --- Section 3.5: Output Folder ---
+        output_layout = QHBoxLayout()
+        output_layout.addWidget(QLabel("Output Folder:"))
+        self.output_path_edit = QLineEdit()
+        self.output_path_edit.setPlaceholderText("Select where to save MD files...")
+        output_layout.addWidget(self.output_path_edit)
+
+        browse_output_btn = QPushButton("Browse...")
+        browse_output_btn.clicked.connect(self.browse_output)
+        output_layout.addWidget(browse_output_btn)
+        main_layout.addLayout(output_layout)
+
         # --- Section 4: Logs ---
         self.log_area = QTextEdit()
         self.log_area.setReadOnly(True)
-        self.log_area.setStyleSheet("background-color: #f0f0f0; font-family: Consolas;")
+        self.log_area.setStyleSheet("background-color: #2b2b2b; color: #ffffff; font-family: Consolas;")
         main_layout.addWidget(self.log_area)
 
-        # --- Section 5: Buttons ---
+        # --- Section 5: Config Management ---
+        config_layout = QHBoxLayout()
+        config_layout.addWidget(QLabel("Config:"))
+        self.config_combo = QComboBox()
+        self.config_combo.setPlaceholderText("Select a config...")
+        self.config_combo.activated.connect(self.load_configuration)
+        config_layout.addWidget(self.config_combo)
+
+        self.save_config_btn = QPushButton("Save Config")
+        self.save_config_btn.clicked.connect(self.save_configuration)
+        config_layout.addWidget(self.save_config_btn)
+
+        self.delete_config_btn = QPushButton("Delete Config")
+        self.delete_config_btn.clicked.connect(self.delete_configuration)
+        config_layout.addWidget(self.delete_config_btn)
+        main_layout.addLayout(config_layout)
+
+        self.populate_config_combo()
+
+        # --- Section 6: Buttons ---
         btn_layout = QHBoxLayout()
-
-        # Config Save
-        save_config_btn = QPushButton("Save Config")
-        save_config_btn.clicked.connect(self.save_config)
-        btn_layout.addWidget(save_config_btn)
-
         btn_layout.addStretch()
 
         self.start_btn = QPushButton("Start Processing")
@@ -119,25 +145,65 @@ class MainWindow(QMainWindow):
             self.scan_repo_for_modules()
 
     # --- Config Methods ---
-    def load_config(self):
+    def load_all_configs(self):
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, 'r') as f:
-                    return json.load(f)
-            except:
-                return {}
-        return {}
+                    self.configs = json.load(f)
+            except (json.JSONDecodeError, IOError):
+                self.configs = {}
 
-    def save_config(self):
-        self.config_data["repo_path"] = self.repo_path_edit.text()
+    def save_all_configs(self):
         try:
             with open(self.config_file, 'w') as f:
-                json.dump(self.config_data, f, indent=4)
-            QMessageBox.information(self, "Config", "Configuration saved successfully.")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not save config: {e}")
+                json.dump(self.configs, f, indent=4)
+        except IOError as e:
+            QMessageBox.critical(self, "Error", f"Could not save configs to file: {e}")
+
+    def populate_config_combo(self):
+        self.config_combo.clear()
+        self.config_combo.addItem("Select a config...")
+        self.config_combo.addItems(sorted(self.configs.keys()))
+
+    def save_configuration(self):
+        config_name, ok = QInputDialog.getText(self, "Save Configuration", "Enter a name for this configuration:")
+        if ok and config_name:
+            self.configs[config_name] = {
+                "repo_path": self.repo_path_edit.text(),
+                "output_path": self.output_path_edit.text()
+            }
+            self.save_all_configs()
+            self.populate_config_combo()
+            self.config_combo.setCurrentText(config_name)
+            QMessageBox.information(self, "Success", f"Configuration '{config_name}' saved.")
+
+    def load_configuration(self):
+        config_name = self.config_combo.currentText()
+        if config_name and config_name != "Select a config...":
+            config_data = self.configs.get(config_name)
+            if config_data:
+                self.repo_path_edit.setText(config_data.get("repo_path", ""))
+                self.output_path_edit.setText(config_data.get("output_path", ""))
+
+    def delete_configuration(self):
+        config_name = self.config_combo.currentText()
+        if config_name and config_name != "Select a config...":
+            reply = QMessageBox.question(self, "Delete Configuration",
+                                       f"Are you sure you want to delete '{config_name}'?",
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply == QMessageBox.Yes:
+                if config_name in self.configs:
+                    del self.configs[config_name]
+                    self.save_all_configs()
+                    self.populate_config_combo()
+                    QMessageBox.information(self, "Success", f"Configuration '{config_name}' deleted.")
 
     # --- UI Logic ---
+    def browse_output(self):
+        directory = QFileDialog.getExistingDirectory(self, "Select Output Directory", self.output_path_edit.text())
+        if directory:
+            self.output_path_edit.setText(directory)
+
     def browse_repo(self):
         directory = QFileDialog.getExistingDirectory(self, "Select Repo/Source Directory", self.repo_path_edit.text())
         if directory:
@@ -163,10 +229,15 @@ class MainWindow(QMainWindow):
 
     def start_processing(self):
         repo_path = self.repo_path_edit.text()
+        output_path = self.output_path_edit.text()
         module_input = self.module_input_edit.text()
 
         if not repo_path or not os.path.isdir(repo_path):
             QMessageBox.warning(self, "Input Error", "Please select a valid repo path.")
+            return
+
+        if not output_path or not os.path.isdir(output_path):
+            QMessageBox.warning(self, "Input Error", "Please select a valid output path.")
             return
 
         if not module_input:
@@ -195,11 +266,12 @@ class MainWindow(QMainWindow):
         # UI State
         self.start_btn.setEnabled(False)
         self.repo_path_edit.setEnabled(False)
+        self.output_path_edit.setEnabled(False)
         self.module_input_edit.setEnabled(False)
         self.log_area.clear()
 
         # Setup Worker
-        self.worker = Worker(repo_path, module_numbers)
+        self.worker = Worker(repo_path, output_path, module_numbers)
         self.worker_thread = threading.Thread(target=self.worker.run, daemon=True)
 
         self.worker.signals.progress.connect(self.append_log)
@@ -241,6 +313,7 @@ class MainWindow(QMainWindow):
     def on_process_finished(self):
         self.start_btn.setEnabled(True)
         self.repo_path_edit.setEnabled(True)
+        self.output_path_edit.setEnabled(True)
         self.module_input_edit.setEnabled(True)
         self.statusBar().showMessage("Processing Completed.")
         QMessageBox.information(self, "Done", "Processing finished!")

@@ -20,7 +20,7 @@ class TestWorker(unittest.TestCase):
             shutil.rmtree(self.test_dir)
 
     def test_scan_modules(self):
-        worker = Worker(self.test_dir, [])
+        worker = Worker(self.test_dir, self.test_dir, [])
         existing, display_str = worker.scan_modules()
 
         self.assertEqual(existing, [1, 2, 4, 5])
@@ -35,7 +35,7 @@ class TestWorker(unittest.TestCase):
         os.makedirs(os.path.join(self.test_dir, "output_9"))
         os.makedirs(os.path.join(self.test_dir, "output_12"))
 
-        worker = Worker(self.test_dir, [])
+        worker = Worker(self.test_dir, self.test_dir, [])
         existing, display_str = worker.scan_modules()
 
         expected_missing = "3, 6-7, 10-11"
