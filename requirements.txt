@@ -1,4 +1,5 @@
 Pillow
 ImageHash
 google-generativeai
-python-dotenv
+python-dotenvPySide6
+google-genai

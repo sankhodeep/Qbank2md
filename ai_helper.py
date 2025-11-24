@@ -13,20 +13,29 @@ load_dotenv()
 API_KEYS = [key.strip() for key in os.getenv("GOOGLE_API_KEYS", "").split(',') if key.strip()]
 MODEL_NAME = "gemini-2.5-flash"  # Corrected model name as per your instruction
 
+class AIProcessingError(Exception):
+    """Custom exception raised when AI processing fails after trying all keys."""
+    pass
+
 def get_image_description_from_ai(image_path, question_text, options, purpose):
     """
     Generates a description for an image using the Gemini AI model.
     Uses the new client-based API call and rotates through keys on failure.
+    Raises AIProcessingError if all keys fail.
     """
     if not API_KEYS:
-        return "[ERROR: No API keys found. Please check your .env file.]"
+        raise AIProcessingError("[ERROR: No API keys found. Please check your .env file.]")
 
     print(f"      -> AI HELPER: Processing image '{os.path.basename(image_path)}' with model {MODEL_NAME}")
 
     try:
         # --- 1. Read and format the prompt ---
-        with open("prompt.txt", "r", encoding="utf-8") as f:
-            prompt_template = f.read()
+        try:
+            with open("prompt.txt", "r", encoding="utf-8") as f:
+                prompt_template = f.read()
+        except FileNotFoundError:
+             raise AIProcessingError("[ERROR: prompt.txt not found.]")
+
         option_texts = [f"- {opt.get('text', '')}" for opt in options]
         final_prompt = prompt_template.format(
             question_text=question_text,
@@ -81,11 +90,14 @@ def get_image_description_from_ai(image_path, question_text, options, purpose):
                     time.sleep(1)
                 else:
                     print("      -> All API keys failed.")
-                    return f"[ERROR: AI call failed for {os.path.basename(image_path)} after trying all keys.]"
+                    # Raising exception here to be caught by the worker
+                    raise AIProcessingError(f"AI call failed for {os.path.basename(image_path)} after trying all keys. Last error: {e}")
 
-    except FileNotFoundError:
-        return "[ERROR: prompt.txt not found.]"
     except Exception as e:
-        return f"[ERROR: An unexpected error occurred in the AI helper: {e}]"
+        # If it's already our custom error, re-raise it
+        if isinstance(e, AIProcessingError):
+            raise e
+        # Otherwise wrap it
+        raise AIProcessingError(f"[ERROR: An unexpected error occurred in the AI helper: {e}]")
 
-    return f"[ERROR: AI call failed for {os.path.basename(image_path)} after trying all keys.]"
+    raise AIProcessingError(f"AI call failed for {os.path.basename(image_path)} after trying all keys.")
