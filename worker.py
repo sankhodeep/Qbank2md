@@ -300,32 +300,44 @@ class Worker(QObject):
                      markdown_parts.append("\n**Image:**\n> Image could not be processed.")
 
             elif element_type == 'table_processed_vlm':
-                # Similar logic for tables...
                 table_content = element.get('data', {})
-                if 'error' in table_content: continue
+                table_data = table_content.get('table')
                 source_image_path = element.get('source_image_path')
+                full_image_path = os.path.join(module_path, source_image_path) if source_image_path else None
+
+                # --- Self-healing logic ---
+                # If table is missing or there was an error, and we have an image, try to re-process.
+                if (not table_data or 'error' in table_content) and full_image_path and os.path.exists(full_image_path):
+                    self.log(f"    - Found table with missing data. Attempting to re-process from image: {source_image_path}")
+                    try:
+                        # Call the new AI helper to get table data
+                        table_data = self.safe_get_table_data(full_image_path)
+                    except AIProcessingError as e:
+                        self.log(f"      -> AI processing failed for table image: {e}")
+                        table_data = None # Ensure it's None on failure
+
+                # --- Caching and Markdown Conversion ---
                 if not source_image_path:
-                    table_data = table_content.get('table')
+                    # If there's no source image, we can't cache. Just convert what we have.
                     if table_data:
                          markdown_parts.append(f"\n**Table:**\n{self.convert_table_to_markdown(table_data)}")
                     continue
 
-                full_image_path = os.path.join(module_path, source_image_path)
                 img_hash_str = self.get_image_hash(full_image_path)
                 if img_hash_str:
                      similar_hash_written = self.find_similar_image_in_cache(img_hash_str, {h: "" for h in table_hashes_written})
                      if not similar_hash_written:
                         table_hashes_written.add(img_hash_str)
                         similar_hash_in_cache = self.find_similar_image_in_cache(img_hash_str, table_cache)
+                        
                         if similar_hash_in_cache:
-                             markdown_parts.append(f"\n**Table:**\n{table_cache[similar_hash_in_cache]}")
-                        else:
-                            # Should have been processed in pre-process, but just in case
-                            table_data = table_content.get('table')
-                            if table_data:
-                                md = self.convert_table_to_markdown(table_data)
-                                table_cache[img_hash_str] = md
-                                markdown_parts.append(f"\n**Table:**\n{md}")
+                            self.log("    - Found similar table in cache. Reusing markdown.")
+                            markdown_parts.append(f"\n**Table:**\n{table_cache[similar_hash_in_cache]}")
+                        elif table_data:
+                            self.log("    - New or re-processed table data found. Converting to markdown.")
+                            md = self.convert_table_to_markdown(table_data)
+                            table_cache[img_hash_str] = md
+                            markdown_parts.append(f"\n**Table:**\n{md}")
 
         return "\n\n".join(markdown_parts)
 
@@ -369,6 +381,27 @@ class Worker(QObject):
                 continue # Restart the outer loop
             else:
                 return None # Should not happen
+
+    def safe_get_table_data(self, image_path):
+        """
+        Calls the AI helper to extract table data with retry logic.
+        This version is simpler: it retries automatically and returns None on failure,
+        without prompting the user, as it's a background "self-healing" task.
+        """
+        max_auto_retries = 2 # Fewer retries for this task
+
+        for attempt in range(max_auto_retries):
+            if not self.is_running: return None
+            try:
+                # Note: No need to pass question text/options here
+                return ai_helper.get_table_data_from_ai(image_path)
+            except AIProcessingError as e:
+                self.log(f"      -> Table extraction auto-retry {attempt+1}/{max_auto_retries} failed: {e}")
+                if attempt < max_auto_retries - 1:
+                    time.sleep(2)
+                else:
+                    self.log("      -> All auto-retries for table extraction failed.")
+        return None
 
     # --- Helper Methods ---
     def load_or_initialize_cache(self, file_path):
