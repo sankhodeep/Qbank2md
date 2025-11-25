@@ -152,6 +152,7 @@ class Worker(QObject):
     def process_single_module(self, module_path, image_cache, table_cache):
         hashes_written_in_this_module = set()
         table_hashes_written_in_this_module = set()
+        is_dirty = False
 
         questions_file = os.path.join(module_path, 'questions.json')
         if not os.path.exists(questions_file):
@@ -178,12 +179,24 @@ class Worker(QObject):
                 self.signals.status.emit(f"Module {os.path.basename(module_path)}: Processing Q{i}/{len(questions_data)}")
                 self.log(f"  - Assembling markdown for Question {i}...")
 
-                question_md = self.process_question(
+                question_md, modified = self.process_question(
                     question, i, module_path,
                     image_cache, table_cache,
                     hashes_written_in_this_module, table_hashes_written_in_this_module
                 )
+                if modified:
+                    is_dirty = True
                 module_markdown_content.append(question_md)
+
+            if is_dirty:
+                self.log("  - Changes detected. Writing back to questions.json...")
+                backup_file = f"{questions_file}.bak"
+                if os.path.exists(backup_file):
+                    os.remove(backup_file)
+                os.rename(questions_file, backup_file)
+                with open(questions_file, 'w', encoding='utf-8') as f:
+                    json.dump(questions_data, f, indent=2)
+
 
             # --- Save Markdown ---
             module_number = os.path.basename(module_path).split('_')[-1]
@@ -222,6 +235,7 @@ class Worker(QObject):
         markdown_parts = []
         markdown_parts.append(f"### Question {question_number}")
         markdown_parts.append(question_data.get('text', ''))
+        was_modified = False
 
         # --- Question Image ---
         if question_data.get('question_media_path'):
@@ -307,11 +321,16 @@ class Worker(QObject):
                 # If table is missing or there was an error, and we have an image, try to re-process.
                 if (not table_data or 'error' in table_content) and full_image_path and os.path.exists(full_image_path):
                     self.log(f"    - Found table with missing data. Attempting to re-process from image: {source_image_path}")
-                    try:
-                        # Call the new AI helper to get table data
-                        table_data = self.safe_get_table_data(full_image_path)
-                    except AIProcessingError as e:
-                        self.log(f"      -> AI processing failed for table image: {e}")
+
+                    healed_table_data = self.safe_get_table_data(full_image_path)
+
+                    if healed_table_data:
+                        self.log("      -> Self-healing successful. Updating question data in memory.")
+                        element['data'] = {'table': healed_table_data}
+                        table_data = healed_table_data
+                        was_modified = True
+                    else:
+                        self.log("      -> Self-healing failed. Table data could not be recovered.")
                         table_data = None # Ensure it's None on failure
 
                 # --- Caching and Markdown Conversion ---
@@ -337,7 +356,7 @@ class Worker(QObject):
                             table_cache[img_hash_str] = md
                             markdown_parts.append(f"\n**Table:**\n{md}")
 
-        return "\n\n".join(markdown_parts)
+        return "\n\n".join(markdown_parts), was_modified
 
     def safe_get_image_description(self, image_path, question_text, options, purpose):
         """
