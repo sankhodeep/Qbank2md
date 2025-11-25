@@ -11,6 +11,10 @@ load_dotenv()
 
 # --- Configuration ---
 API_KEYS = [key.strip() for key in os.getenv("GOOGLE_API_KEYS", "").split(',') if key.strip()]
+if not API_KEYS:
+    gemini_api_key = os.getenv("gemini_api_key")
+    if gemini_api_key:
+        API_KEYS = [gemini_api_key]
 MODEL_NAME = "gemini-2.5-flash"  # Corrected model name as per your instruction
 
 class AIProcessingError(Exception):
